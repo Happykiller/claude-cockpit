@@ -2,7 +2,7 @@
 titre: Workflows — développer, tester, livrer
 type: regle
 statut: actif
-maj: 2026-11-06
+maj: 2026-12-02
 ---
 
 # Workflows

@@ -2,7 +2,7 @@
 titre: DAF — index
 type: daf
 statut: actif
-maj: 2026-10-25
+maj: 2026-12-02
 ---
 
 # Architecture fonctionnelle

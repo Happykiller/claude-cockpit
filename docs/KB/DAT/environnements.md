@@ -2,7 +2,7 @@
 titre: Environnements — dev, live, release
 type: dat
 statut: actif
-maj: 2026-11-06
+maj: 2026-12-02
 ---
 
 # Environnements
@@ -50,6 +50,13 @@ le rechargement à chaud. Chaque modification recharge le mod à la fin du tour.
 `claude --plugin-dir ~/projet`, ou `CLAUDE_CODE_PLUGIN_DIRS` (README, section Develop).
 
 Le plugin installé depuis la marketplace et le mod en dev portent le même nom : ne pas charger les deux.
+
+**Lire ce que le mod a stocké** : le store du mod en live est le fichier
+`~/.claude/plugins/store/cockpit_inline-*.json` (clés `ledger`, `samples`, `plans`, `closed`…). Le relire
+après un rechargement est le moyen le plus direct de vérifier une collecte (c'est ainsi que les deux
+bugs du registre des statistiques ont été vus en 0.6.0), sans attendre une capture de l'opérateur.
+Un `ui.press` « no handler is held under handle » juste après un rechargement est un clic sur un dessin
+périmé : sans suite.
 
 ## La release
 

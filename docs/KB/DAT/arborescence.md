@@ -2,7 +2,7 @@
 titre: Arborescence et découpage du module
 type: dat
 statut: actif
-maj: 2026-10-25
+maj: 2026-12-02
 ---
 
 # Arborescence

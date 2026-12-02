@@ -2,7 +2,7 @@
 titre: État de session et store partagé
 type: dat
 statut: actif
-maj: 2026-10-25
+maj: 2026-12-02
 ---
 
 # État et store
