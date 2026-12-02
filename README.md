@@ -19,7 +19,18 @@ An animated side panel for [Claude Code](https://claude.com/claude-code) that ke
 
 **Statistics**
 
-- **The session**: its duration, its cost at API prices and its tokens, subagents included: sent (↑), received (↓) and the request count.
+- **The session**: its duration, its cost at API prices, and how many points of the account's week went by while it ran (`+3,2 pts`, `41 → 44,2 %`).
+- **By model**: one line per model the session called, subagents apart (⑂): its share of the cost, its dollars, its output (↓) and its fresh input (↑, cache reads left out, as they cost about ten times less).
+
+**Statistics of the week, `/cockpit stats`**
+
+A wider pane of its own, for the question the weekly limit always raises: what does my 50 % hold?
+
+- **This week, by model**: what this machine used in the account's week (the window that ends at its renewal, not a calendar week), at API prices: dollars, output, fresh input and cache reads, and each model's share.
+- **What a point of the week is worth**: the dollars spent here while the weekly percentage rose by one point, this week against the week before. When a point buys clearly less than it did (`-27 %`), the quota has shrunk; within 10 %, it is stable. Points that rose while nothing was spent here (claude.ai, another machine) are kept out of it and flagged ⚠. Below three measured points, it says it is too early; from ten, it trusts the figure.
+- **History**: up to 12 weeks, each a bar stacked by model family, with its dollars, the percentage it reached and what a point was worth.
+
+Tokens come from the transcripts Claude Code keeps on this machine (`~/.claude/projects`), read where the last read stopped, from every session, the cockpit loaded or not; the cost uses the prices Claude Code's own `/cost` ledger writes in them. The weekly percentage counts claude.ai and your other machines too; the point's worth only keeps the points that rose while this machine spent.
 
 **Activity, always on**
 
@@ -134,6 +145,7 @@ Nothing to do: a section of the system prompt asks Claude to declare a plan for 
 | `/cockpit` | Opens the panel again (after you closed it) |
 | `/cockpit reset` | Clears the current plan and the session space |
 | `/cockpit close` | Closes the panel |
+| `/cockpit stats` | Opens the statistics of the week: by model, what a point of the week is worth, and the history |
 | `/cockpit largeur [n]` | Sets the side panel's reference width, the current one without `n`: while you resize the panel, its width shows in the top right corner, with ✓ on that width |
 | `/cockpit version` | Prints the installed version and the link to the changelog |
 | `/cockpit update` | Updates the cockpit to the latest version (the two `claude plugin` commands a terminal would run); `/reload-plugins` then loads it |
@@ -162,9 +174,10 @@ The cockpit is a Claude Code **mod**: a hooks module (`hooks/register.tsx`) that
 | Background work | `classic.Stop` (`background_tasks`), `SubagentStart` / `SubagentStop`, background `Bash` calls, task-end notifications (`prompt.submit`), `$.agent.list()` |
 | The plan | its own tools `mcp__cockpit__plan` / `mcp__cockpit__step`, plus `TodoWrite` and the task tools |
 | The session space | its own tool `mcp__cockpit__board`, nothing else |
+| Tokens by week and by model, prices | the transcripts under `~/.claude/projects` (`$.fs`, read only, where the last read stopped), and their `cost-state` lines |
 | What `mcp__cockpit__usage` answers | `$.session.usage()`, read again at the call, and the 5-hour window's readings the panel keeps |
 
-The calibration samples (the last 60 measured steps) the latest finished plans (the last 40, all sessions together, each tagged with its session) and the panel sections you folded are kept in the plugin's local store, under your Claude Code configuration directory. **Nothing about you or your sessions is sent anywhere.** The only request the cockpit makes is to the GitHub API, at most once an hour, to read the latest release's number. It does not make it when `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
+The calibration samples (the last 60 measured steps) the latest finished plans (the last 40, all sessions together, each tagged with its session) the statistics of the weeks (half a year: tokens by model, the weekly readings, how far each transcript was read) and the panel sections you folded are kept in the plugin's local store, under your Claude Code configuration directory. **Nothing about you or your sessions is sent anywhere.** The only request the cockpit makes is to the GitHub API, at most once an hour, to read the latest release's number. It does not make it when `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
 
 ## Develop
 
@@ -209,6 +222,8 @@ The tag runs `.github/workflows/release.yml`. It checks that the tag and the thr
 
 - The panel's labels are in French.
 - The background list is complete at the end of each turn. Between two turns, it adds what starts, drops a task as soon as its end notification arrives, and checks the subagents against the engine's list every 15 seconds.
+- What a point of the week is worth can only be measured from the cockpit's install on: the transcripts keep no reading of the weekly limit. The tokens by model, though, go back as far as the transcripts do (Claude Code removes them after 30 days by default).
+- The statistics see this machine alone: claude.ai, the desktop app and your other machines count in the weekly percentage but not in the tokens.
 - The session's token tally starts when the mod loads: a session already running when it was installed or reloaded does not count what came before.
 - Calibration starts after five measured steps. A step only counts as measured if Claude opened it before closing it.
 - No sound: the engine has no audio player on Linux or Windows terminals.

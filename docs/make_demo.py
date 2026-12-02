@@ -298,7 +298,7 @@ def dock(s: Svg, col: float, row: float, cols: int):
     heading(s, c0, r, W, 'STATISTIQUES')
     r += 2
 
-    # The session in three tiles: the tokens one carries sent and received.
+    # The session in three tiles: how long, how much, how far it moved the account's week.
     sw = min(16, (W - 2) // 3)
     s.frame(c0, r, sw, 5)
     s.text(c0 + 2, r + 1, 'DURÉE', DM, True)
@@ -310,11 +310,23 @@ def dock(s: Svg, col: float, row: float, cols: int):
     s.text(c0 + sw + 3, r + 3, 'au tarif API', DM)
     tx, tw = c0 + 2 * (sw + 1), W - 2 * sw - 2
     s.frame(tx, r, tw, 5)
-    s.text(tx + 2, r + 1, 'TOKENS', DM, True)
-    s.right(tx + tw - 2, r + 1, '642 req.', DM)
-    s.text(tx + 2, r + 2, '21.7 M', ACC, True)
-    s.runs(tx + 2, r + 3, [('↑', ACC), (' 21.4 M', WH), ('  ↓', WARN), (' 286 k', WH)])
+    s.text(tx + 2, r + 1, 'SEMAINE', DM, True)
+    s.right(tx + tw - 2, r + 1, 'compte', DM)
+    s.text(tx + 2, r + 2, '+3,2 pts', ACC, True)
+    s.text(tx + 2, r + 3, '27,8 → 31 %', DM)
     r += 6
+
+    # One line per model, the subagents apart (⑂): its share, its dollars, output and fresh input.
+    models = [('Opus 5.5', 88, '16,20 $', '251 k', '1.9 M', ACC), ('Haiku 4.5 ⑂', 12, '2,20 $', ' 35 k', '410 k', OK)]
+    bw = 16
+    for name, share, usd, out, fresh, color in models:
+        s.text(c0, r, name, WH)
+        s.rect(c0 + 13, r + 0.25, bw * share / 100, 0.6, color, rx=1)
+        s.rect(c0 + 13 + bw * share / 100, r + 0.25, bw * (100 - share) / 100, 0.6, FA, rx=1)
+        s.runs_right(c0 + W, r, [(usd, WARN), ('  ↓', WARN), (' ' + out, WH), ('  ↑', ACC), (' ' + fresh, WH)])
+        r += 1
+    s.text(c0, r, '↓ sortie  ↑ entrée neuve (hors cache relu)  ⑂ sous-agent', DM)
+    r += 2
 
     heading(s, c0, r, W, 'ACTIVITÉ')
     r += 2
@@ -471,7 +483,7 @@ def dock(s: Svg, col: float, row: float, cols: int):
 
 def make_dock():
     left_cols, panel_cols = 54, 60
-    rows = 68
+    rows = 72
     top = 34 + 10
     s = Svg(0, top)
     w = (left_cols + panel_cols + 6) * CW

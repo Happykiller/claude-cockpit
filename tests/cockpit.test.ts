@@ -375,10 +375,13 @@ test('la configuration et l’activité se séparent, les tokens de la session s
   const seen = async (re: RegExp) => [re.source, (await dock.find({ text: re })) !== undefined]
   expect(await seen(/C O N F I G U R A T I O N/)).toEqual(['C O N F I G U R A T I O N', true])
   expect(await seen(/A C T I V I T É/)).toEqual(['A C T I V I T É', true])
-  // 101 k envoyés (dont 90 k lus et 8 k écrits au cache) + 2 k reçus, sur deux requêtes, sous-agent compris.
-  expect(await seen(/^103 k$/)).toEqual(['^103 k$', true])
-  expect(await seen(/^2 req\.$/)).toEqual(['^2 req\\.$', true])
-  expect(await seen(/^ 101 k$/)).toEqual(['^ 101 k$', true])
+  // Une ligne par modèle, le sous-agent à part (⑂) : la sortie, et l’entrée neuve hors cache relu (2 k + 8 k écrits).
+  expect(await seen(/^Opus 5\.5 ⑂ $/)).toEqual(['^Opus 5\\.5 ⑂ $', true])
+  expect(await seen(/^  2 k$/)).toEqual(['^  2 k$', true])
+  expect(await seen(/^ 10 k$/)).toEqual(['^ 10 k$', true])
+  expect(await seen(/^  500$/)).toEqual(['^  500$', true])
+  // Sans relevé de la semaine, la tuile le dit.
+  expect(await seen(/^pas encore de lecture$/)).toEqual(['^pas encore de lecture$', true])
   expect(await seen(/^89 %$/)).toEqual(['^89 %$', true])
   // Le cache tient en une ligne : la part relue, et pourquoi elle compte.
   expect(await seen(/^ relus du cache, ≈ 10× moins chers$/)).toEqual(['^ relus du cache, ≈ 10× moins chers$', true])
@@ -448,7 +451,7 @@ test('un titre de section se replie et se rouvre', async ($, on) => {
   await dock.press({ key: 'fold:stats' })
   expect(await seen(/^DURÉE$/)).toEqual(['^DURÉE$', false])
   // Repliées, les statistiques tiennent en une ligne.
-  expect(await seen(/^—  ·  —  ·  — tokens$/)).toEqual(['^—  ·  —  ·  — tokens$', true])
+  expect(await seen(/^—  ·  —$/)).toEqual(['^—  ·  —$', true])
   expect(await seen(/▸ C O N F I G U R A T I O N/)).toEqual(['▸ C O N F I G U R A T I O N', true])
   expect(await seen(/^MODÈLE$/)).toEqual(['^MODÈLE$', false])
   expect(await seen(/effort/)).toEqual(['effort', true])
@@ -705,4 +708,39 @@ test('redimensionné, le dock montre sa largeur et l’écart à la largeur de r
   expect(await dock.find({ text: /↔/ })).toBeUndefined()
   expect((await $.command.run({ command: 'cockpit', args: 'largeur 12' })).text).toContain('n’est pas une largeur')
   await dock.unmount()
+})
+
+test('/cockpit stats dessine la semaine par modèle, la valeur d’un point et l’historique', async ($, on) => {
+  const W = 7 * 24 * 60 * MIN
+  const end = T0 + 2 * 24 * 60 * MIN
+  const tally = (output: number, units: number) => ({ input: 100, output, cacheRead: 50_000, cacheWrite: 2_000, requests: 10, units })
+  mock.clock(on, { now: T0 })
+  quiet(on)
+  mock.store(on, {
+    ledger: {
+      v: 1, anchor: end, files: {}, rates: {},
+      weeks: [
+        { start: end - W, end, models: { 'claude-opus-5-5': tally(80_000, 2e6), 'claude-haiku-5-5': tally(9_000, 1e5) }, pct: 44, pts: 12, ptsUsd: 21, ptsAway: 2 },
+        { start: end - 2 * W, end: end - W, models: { 'claude-opus-5-5': tally(120_000, 3e6) }, pct: 81, pts: 30, ptsUsd: 72 },
+      ],
+    },
+  })
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('command.register', (_$, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_$, e) => ({ value: { tool: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true as const } }))
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ plugin: 'cockpit', surface: 'terminal', component: 'Pane', requestId: 'cockpit-stats', props: { ...paneProps('dock', 84), title: 'Cockpit · statistiques' }, viewport: { columns: 200, rows: 60, isFullscreen: true } })
+  await pane.drawn()
+  const seen = async (re: RegExp) => [re.source, (await pane.find({ text: re })) !== undefined]
+  expect(await seen(/S T A T I S T I Q U E S/)).toEqual(['S T A T I S T I Q U E S', true])
+  expect(await seen(/^Opus 5\.5 +$/)).toEqual(['^Opus 5\\.5 +$', true])
+  // 21 $ sur 12 points cette semaine, 72 $ sur 30 la semaine d’avant : un point achète 27 % de moins.
+  expect(await seen(/1 pt ≈ 1,75 \$/)).toEqual(['1 pt ≈ 1,75 \\$', true])
+  expect(await seen(/1 pt ≈ 2,40 \$/)).toEqual(['1 pt ≈ 2,40 \\$', true])
+  expect(await seen(/^-27 %$/)).toEqual(['^-27 %$', true])
+  expect(await seen(/2 pts pris hors de cette machine/)).toEqual(['2 pts pris hors de cette machine', true])
+  expect(await seen(/H I S T O R I Q U E/)).toEqual(['H I S T O R I Q U E', true])
+  expect(await seen(/^  81 %$/)).toEqual(['^  81 %$', true])
+  await pane.unmount()
 })

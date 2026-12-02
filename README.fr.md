@@ -19,7 +19,18 @@ Un panneau latéral animé pour [Claude Code](https://claude.com/claude-code). P
 
 **Les statistiques**
 
-- **La session** : sa durée, son coût en équivalent API et ses tokens, sous-agents compris : envoyés (↑), reçus (↓) et nombre de requêtes.
+- **La session** : sa durée, son coût en équivalent API, et les points de la semaine du compte passés pendant qu'elle tournait (`+3,2 pts`, `41 → 44,2 %`).
+- **Par modèle** : une ligne par modèle appelé, sous-agents à part (⑂) : sa part du coût, ses dollars, sa sortie (↓) et son entrée neuve (↑, hors cache relu, environ dix fois moins cher).
+
+**Statistiques de la semaine, `/cockpit stats`**
+
+Un panneau plus large, à part, pour la question que pose toujours la limite hebdomadaire : que contiennent mes 50 % ?
+
+- **Cette semaine, par modèle** : ce que cette machine a consommé dans la semaine du compte (la fenêtre qui finit à son renouvellement, pas une semaine du calendrier), en équivalent API : dollars, sortie, entrée neuve et cache relu, et la part de chaque modèle.
+- **La valeur d'un point de semaine** : les dollars dépensés ici pendant que le % de la semaine montait d'un point, cette semaine contre la précédente. Quand un point achète nettement moins qu'avant (`-27 %`), le quota a rétréci ; à moins de 10 % d'écart, il est stable. Les points montés sans aucune dépense ici (claude.ai, une autre machine) sont laissés hors du calcul et signalés ⚠. Sous trois points mesurés, c'est trop tôt ; à partir de dix, le chiffre est sûr.
+- **Historique** : jusqu'à 12 semaines, chacune en barre empilée par famille de modèles, avec ses dollars, le % atteint et la valeur d'un point.
+
+Les tokens viennent des transcripts que Claude Code garde sur cette machine (`~/.claude/projects`), lus là où la lecture précédente s'était arrêtée, pour toutes les sessions, cockpit chargé ou non ; le coût prend les tarifs que le registre `/cost` de Claude Code y écrit. Le % de la semaine compte aussi claude.ai et tes autres machines ; la valeur d'un point ne retient que les points montés pendant une dépense ici.
 
 **L'activité, en permanence**
 
@@ -137,6 +148,7 @@ Rien à faire : une section du prompt système demande à Claude de déclarer un
 | `/cockpit` | Rouvre le panneau, si tu l'as fermé |
 | `/cockpit reset` | Efface le plan en cours et l'espace session |
 | `/cockpit close` | Ferme le panneau |
+| `/cockpit stats` | Ouvre les statistiques de la semaine : par modèle, la valeur d'un point de semaine, et l'historique |
 | `/cockpit largeur [n]` | Fixe la largeur de référence du panneau latéral, l'actuelle sans `n` : pendant que tu redimensionnes le panneau, sa largeur s'affiche en haut à droite, avec ✓ à cette largeur |
 | `/cockpit version` | Affiche la version installée et le lien vers le journal des versions |
 | `/cockpit update` | Met le cockpit à la dernière version (les deux commandes `claude plugin` qu'on lancerait dans un terminal) ; `/reload-plugins` la charge ensuite |
@@ -165,11 +177,13 @@ Le cockpit est un **mod** Claude Code : un module de hooks (`hooks/register.tsx`
 | Travail en fond | `classic.Stop` (`background_tasks`), `SubagentStart` / `SubagentStop`, les `Bash` lancés en fond, les notifications de fin de tâche (`prompt.submit`), `$.agent.list()` |
 | Le plan | ses outils `mcp__cockpit__plan` / `mcp__cockpit__step`, plus `TodoWrite` et les outils de tâches |
 | L'espace session | son outil `mcp__cockpit__board`, et rien d'autre |
+| Tokens par semaine et par modèle, tarifs | les transcripts sous `~/.claude/projects` (`$.fs`, en lecture seule, là où la lecture précédente s'était arrêtée), et leurs lignes `cost-state` |
 | Ce que répond `mcp__cockpit__usage` | `$.session.usage()`, relu à l'appel, et les relevés de la fenêtre de 5 h que garde le panneau |
 
 Le cockpit garde dans le store local du plugin, sous ton dossier de configuration Claude Code :
 - les mesures du calibrage : les 60 dernières étapes mesurées ;
 - les derniers plans finis : les 40 derniers, toutes sessions confondues, chacun marqué de sa session ;
+- les statistiques des semaines : six mois de tokens par modèle, les relevés de la limite hebdomadaire, et où en est la lecture de chaque transcript ;
 - les sections du panneau que tu as repliées.
 
 **Rien sur toi ni sur tes sessions n'est envoyé nulle part.** La seule requête du cockpit va à l'API GitHub, au plus une fois par heure, pour lire le numéro de la dernière release. Il ne la fait pas quand `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` est défini.
@@ -216,6 +230,8 @@ Le tag lance `.github/workflows/release.yml`. Il vérifie que le tag et les troi
 ## Limites
 
 - **Liste « EN FOND »** : elle est complète à chaque fin de tour. Entre deux tours, elle ajoute ce qui démarre, retire une tâche dès sa notification de fin, et recoupe les sous-agents avec la liste du moteur toutes les 15 secondes.
+- **Valeur d'un point de semaine** : elle ne se mesure qu'à partir de l'installation du cockpit, les transcripts ne gardant aucun relevé de la limite hebdomadaire. Les tokens par modèle, eux, remontent aussi loin que les transcripts (Claude Code les efface après 30 jours par défaut).
+- **Une seule machine** : claude.ai, l'app desktop et tes autres machines comptent dans le % de la semaine, pas dans les tokens.
 - **Tokens de la session** : le cumul part du chargement du mod. Une session déjà ouverte au moment de l'installer ou de le recharger ne compte pas ce qui précède.
 - **Calibrage** : il démarre à cinq étapes mesurées. Une étape n'est mesurée que si Claude l'a ouverte avant de la clore.
 - **Pas de son** : le moteur n'a pas de lecteur audio dans les terminaux Linux et Windows.

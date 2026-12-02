@@ -56,6 +56,10 @@ export type Activity = {
   trailFor?: string
   /** The latest released version, when it is newer than the one running. */
   latest?: string
+  /** The session's requests by model, the main loop's apart from the subagents'. */
+  models?: SessionModel[]
+  /** The weekly limit at the session's first reading: what the session has seen go by is counted from it. */
+  weekAtStart?: { pct: number; resetsAt?: string }
 }
 
 export type SessionTokens = {
@@ -66,6 +70,58 @@ export type SessionTokens = {
   cacheWrite: number
   requests: number
 }
+
+/** A model's tokens over a session or a week, and their weight in units of fresh input. */
+export type ModelTally = {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  requests: number
+  /** Every token weighed at the API's ratio to fresh input (output 5×, cache read 0.1×, …). */
+  units: number
+}
+
+/** The session's use of one model, the main loop's apart from the subagents'. */
+export type SessionModel = { model: string; isSub: boolean; tally: ModelTally }
+
+/** One week of the account (the window `seven_day`), as this machine's transcripts saw it. */
+export type Week = {
+  start: number
+  end: number
+  models: Record<string, ModelTally>
+  /** The tails of the reply ids counted, ten characters each: kept while a reply may still come. */
+  ids?: string
+  /** The latest reading of the weekly limit, in %. */
+  pct?: number
+  /** Points of the week matched with local spending, and the dollars spent over them. */
+  pts?: number
+  ptsUsd?: number
+  /** Points that rose while nothing was spent here: used elsewhere (claude.ai, another machine). */
+  ptsAway?: number
+  /** The last reading the points are counted from: `[at, pct, dollars spent this week]`. */
+  mark?: [number, number, number]
+  /** Points that rose with no local spending yet: `[since, points]`. */
+  pending?: [number, number]
+}
+
+/** What the statistics keep across sessions, in the store: one value, written with `ifVersion`. */
+export type Ledger = {
+  v: 1
+  /** A known end of the account's week; every week ends seven days apart from it. */
+  anchor?: number
+  /** Newest first. */
+  weeks: Week[]
+  /** How far each transcript was read: `[bytes, size seen]`. */
+  files: Record<string, [number, number]>
+  /** Dollars per unit, by model, as the sessions' own `/cost` ledgers priced them. */
+  rates: Record<string, number>
+  /** Set while the first read of the transcripts spreads over several scans. */
+  backfill?: true
+}
+
+/** What the statistics pane draws, refreshed after each read of the transcripts. */
+export type Weekly = { weeks: Week[]; rates: Record<string, number>; scannedAt?: number; isCalendar?: boolean }
 
 export type ContextParts = {
   system: number
@@ -152,6 +208,8 @@ declare module 'claude-code' {
       memory: Memory
       /** The dock's folded sections, as the store keeps them across sessions. */
       closed: string[]
+      /** The account's weeks by model, as the machine's transcripts saw them. */
+      weekly: Weekly
     }
   }
 }

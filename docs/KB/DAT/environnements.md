@@ -20,6 +20,12 @@ Le projet vit dans une distro WSL créée par KoA (`claude-cockpit`, utilisateur
   (`curl https://api.github.com/repos/Happykiller/claude-cockpit/actions/runs`).
 - **Mode auto** : le classifieur refuse certains gestes (supprimer un tag distant, installer un plugin
   d'une marketplace). Les donner à l'opérateur, à lancer avec `! <commande>`.
+- **Droits du mode auto (2026-12-02)** : le classifieur a cessé de rendre un verdict sur `Write` / `Edit`.
+  Deux entrées `autoMode.allow` ont été posées par KoA (écrire dans le dépôt hors `.git/` et secrets ;
+  écrire dans le scratchpad), ainsi que des règles pour `claude plugin test` / `validate`, `git -C …
+  status` / `diff`, `mcp__cockpit` et `tsc`. Un droit manquant se demande par `permission_demander` ou
+  `automode_demander`, jamais en écrivant les settings ; une commande à faire accorder se lance seule
+  (pas de `&&`, `;`, `|`, ni `cd`).
 - Le montage Windows est ouvert : l'opérateur y partage des captures (`/mnt/c/Users/…`).
 
 ## La distro Debian de l'opérateur

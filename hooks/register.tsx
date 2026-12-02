@@ -1,13 +1,19 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionContextUsage, SessionCost, SessionRateLimit } from 'claude-code'
 
-import type { Activity, BgTask, Board, BoardStatus, BoardTone, ContextParts, Memory, Plan, PlanSummary, StepStatus } from '../types'
+import type { Activity, BgTask, Board, BoardStatus, BoardTone, ContextParts, Memory, Plan, PlanSummary, StepStatus, Weekly } from '../types'
 import { addTask, addUsage, applyBoard, arriveMode, boardAlerts, endedTasks, fmtDur, fmtRatio, fromTodos, isEnded, isNewer, measured, modeTracker, moveStep, ratioOf, readFooter, releaseOf, resumeBlocked, setPlan, settleFooter, summarize, usageReport } from './model'
 import type { BoardInput, PlanInput, Usage } from './model'
-import { Band, Dock } from './view'
+import { loadWeekly, scan } from './scan'
+import { addSessionReply, calendarAnchor } from './stats'
+import { Band, Dock, Stats } from './view'
 import { CHANGELOG_URL, LATEST_RELEASE_URL, MARKETPLACE, PLUGIN_ID, VERSION } from './version'
 
 const PANE = 'cockpit'
+/** The statistics pane: the account's weeks by model, and what a point of the week is worth. */
+const STATS = 'cockpit-stats'
+/** How often the transcripts are read again, a turn's end aside. */
+const SCAN_MS = 60_000
 const FAST_MS = 140
 const IDLE_MS = 1000
 
@@ -19,6 +25,7 @@ const working = atom({ plugin: 'cockpit', key: 'working' } as const, false)
 const bg = atom({ plugin: 'cockpit', key: 'bg' } as const, [] as BgTask[])
 const memory = atom({ plugin: 'cockpit', key: 'memory' } as const, { count: 0, recent: [] } as Memory)
 const closed = atom({ plugin: 'cockpit', key: 'closed' } as const, [] as string[])
+const weekly = atom({ plugin: 'cockpit', key: 'weekly' } as const, { weeks: [], rates: {} } as Weekly)
 
 /** Across sessions, in the plugin's store: the latest measured steps and finished plans. */
 const SAMPLES = 'samples'
@@ -75,6 +82,8 @@ let compactWarned = false
 let paneCols: number | undefined
 let resizedAt = 0
 let targetCols: number | undefined
+let isScanning = false
+let lastScan = 0
 
 const POLL_MS = 15_000
 
@@ -96,6 +105,7 @@ async function beat($: EngineInterface) {
     void pruneAgents($).catch(() => undefined)
     void checkUpdate($, now).catch(() => undefined)
   }
+  if (now - lastScan > SCAN_MS) void runScan($, now)
   const pill = settleFooter(modes, Date.now())
   if (pill) hintMode = pill
   const cycle = JSON.stringify(modes.cycle)
@@ -148,9 +158,11 @@ async function noteUsage($: EngineInterface, u: { context: SessionContextUsage; 
       contextPercent: pct ?? x.contextPercent,
       limits: u.rateLimits.length > 0 ? u.rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt })) : x.limits,
       costUsd: u.cost?.usd ?? x.costUsd,
+      weekAtStart: x.weekAtStart ?? weekReading(u.rateLimits),
       startedAt: u.startedAt ?? x.startedAt,
       // A new start (/clear) begins a new tally.
-      tokens: u.startedAt !== undefined && x.startedAt !== undefined && u.startedAt !== x.startedAt ? undefined : x.tokens,
+      tokens: isRestart(x.startedAt, u.startedAt) ? undefined : x.tokens,
+      models: isRestart(x.startedAt, u.startedAt) ? undefined : x.models,
       history: pct !== undefined && pct !== last ? [...x.history, pct].slice(-60) : x.history,
     }
   })
@@ -191,8 +203,48 @@ async function noteStep($: EngineInterface, usage: Usage) {
 }
 
 /** Any request answered, a subagent's too: the session's tally, as its cost counts them. */
-async function noteTokens($: EngineInterface, usage: Usage) {
-  await update($, activity, x => ({ ...x, tokens: addUsage(x.tokens, usage) }))
+async function noteTokens($: EngineInterface, usage: Usage, model: string, isSub: boolean) {
+  const t = { input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens, cacheWrite5m: 0, cacheWrite1h: usage.cache_creation_input_tokens }
+  await update($, activity, x => ({ ...x, tokens: addUsage(x.tokens, usage), models: addSessionReply(x.models, model, isSub, t) }))
+}
+
+/** A new start (/clear) begins a new tally. */
+function isRestart(was: number | undefined, now: number | undefined) {
+  return was !== undefined && now !== undefined && was !== now
+}
+
+function weekReading(limits: readonly SessionRateLimit[]) {
+  const w = limits.find(l => l.kind === 'seven_day')
+  return w ? { pct: w.percentUsed, resetsAt: w.resetsAt } : undefined
+}
+
+/**
+ * Reads what the machine's transcripts gained, with the weekly limit's latest
+ * reading. It waits for the account's week: a subscription's window once a
+ * reply named it, calendar weeks once a reply came without one.
+ */
+async function runScan($: EngineInterface, now: number) {
+  if (isScanning) return
+  isScanning = true
+  lastScan = now
+  try {
+    const a = await read($, activity)
+    const seven = a.limits?.find(l => l.kind === 'seven_day')
+    const ends = seven?.resetsAt === undefined ? undefined : Date.parse(seven.resetsAt)
+    const isCalendar = ends === undefined
+    if (isCalendar && !(a.tokens && a.tokens.requests > 0 && (a.limits ?? []).length === 0)) return
+    const view = await scan($, {
+      now,
+      anchor: ends ?? calendarAnchor(a.tzOffsetMin ?? 0),
+      isCalendar,
+      reading: seven && { pct: seven.percentUsed, resetsAt: seven.resetsAt },
+    })
+    if (view) await $.state.set({ plugin: 'cockpit', key: 'weekly' }, view)
+  } catch {
+    // The next scan tries again: a failed one moves no offset.
+  } finally {
+    isScanning = false
+  }
 }
 
 /** Rings once when the window comes within a tenth of the compaction threshold. */
@@ -393,7 +445,7 @@ export const register: Register = on => {
     void $.clock.now().then(now => checkUpdate($, now)).catch(() => undefined)
     await $.command.register({
       name: 'cockpit',
-      description: 'Ouvre le cockpit : activité de la session, frise du plan et espace session (« /cockpit reset » efface le plan et l’espace session, « /cockpit version » donne la version, « /cockpit update » met à jour, « /cockpit largeur [n] » fixe la largeur de référence du panneau)',
+      description: 'Ouvre le cockpit : activité de la session, frise du plan et espace session (« /cockpit reset » efface le plan et l’espace session, « /cockpit version » donne la version, « /cockpit update » met à jour, « /cockpit largeur [n] » fixe la largeur de référence du panneau, « /cockpit stats » ouvre les statistiques de la semaine par modèle et son historique)',
     })
     await $.tool.register({
       name: 'plan',
@@ -492,6 +544,7 @@ export const register: Register = on => {
     await loadMemory($).catch(() => undefined)
     await loadFolds($).catch(() => undefined)
     await loadWidth($).catch(() => undefined)
+    await $.clock.now().then(async now => $.state.set({ plugin: 'cockpit', key: 'weekly' }, await loadWeekly($, now))).catch(() => undefined)
     startTimer($, false)
     void openPane($)
     return next(e)
@@ -514,6 +567,11 @@ export const register: Register = on => {
     }
     if (arg === 'update') return { text: await selfUpdate($) }
     if (arg === 'largeur' || arg.startsWith('largeur ')) return { text: await setWidth($, arg.slice('largeur'.length).trim()) }
+    if (arg === 'stats') {
+      void $.clock.now().then(now => runScan($, now)).catch(() => undefined)
+      const opened = await $.ui.open({ id: STATS, title: 'Cockpit · statistiques', rows: 24, columns: 84 })
+      return { text: opened.isPlaced ? 'Statistiques ouvertes.' : `Statistiques ouvertes, en attente : ${opened.reason}` }
+    }
     if (arg === 'close') {
       await $.ui.close({ id: PANE })
       return { text: 'Cockpit fermé.' }
@@ -542,7 +600,7 @@ export const register: Register = on => {
     const answered = yield* next(e)
     if (answered.usage) {
       const usage = answered.usage
-      void noteTokens($, usage).then(() => (e.agentId === undefined ? noteStep($, usage) : undefined)).catch(() => undefined)
+      void noteTokens($, usage, e.model, e.agentId !== undefined).then(() => (e.agentId === undefined ? noteStep($, usage) : undefined)).catch(() => undefined)
     }
     return answered
   })
@@ -558,6 +616,7 @@ export const register: Register = on => {
       await $.state.set({ plugin: 'cockpit', key: 'working' }, false)
       startTimer($, false)
       void refresh($).catch(() => undefined)
+      void $.clock.now().then(now => (now - lastScan > 10_000 ? runScan($, now) : undefined)).catch(() => undefined)
       void pruneAgents($).catch(() => undefined)
     }
     return next(e)
@@ -778,9 +837,17 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   // ── The drawing ───────────────────────────────────────────────────────
+  on('ui.render', { component: 'Pane', requestId: STATS }, async ($, e) => {
+    const E = $.ui.resolve(e)
+    const [t, stored, w] = await Promise.all([read($, tick), read($, activity), read($, weekly)])
+    const now = t.now || (await $.clock.now())
+    // Un état conservé par une version antérieure du mod peut manquer d'un champ né depuis.
+    return <Stats E={E} w={{ weeks: w?.weeks ?? [], rates: w?.rates ?? {}, scannedAt: w?.scannedAt, isCalendar: w?.isCalendar }} limits={stored.limits ?? []} now={now} tz={stored.tzOffsetMin ?? 0} cols={e.props.bodyColumns} />
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const E = $.ui.resolve(e)
-    const [t, stored, p, b, w, tasks, folded] = await Promise.all([read($, tick), read($, activity), read($, plan), read($, board), read($, working), read($, bg), read($, closed)])
+    const [t, stored, p, b, w, tasks, folded, wk] = await Promise.all([read($, tick), read($, activity), read($, plan), read($, board), read($, working), read($, bg), read($, closed), read($, weekly)])
     // Un état conservé par une version antérieure du mod peut manquer d'un champ né depuis.
     const a: Activity = { ...stored, limits: stored.limits ?? [], history: stored.history ?? [], flow: stored.flow ?? [] }
     const now = t.now || (await $.clock.now())
@@ -799,6 +866,7 @@ export const register: Register = on => {
       working: w,
       bg: tasks ?? [],
       closed: folded ?? [],
+      rates: wk?.rates ?? {},
       tz: a.tzOffsetMin ?? 0,
       cols,
       rows: e.props.scroll.bodyRows,

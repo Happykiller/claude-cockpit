@@ -6,6 +6,17 @@ The version you run shows next to the panel's title (`◢◤ C O C K P I T  v0.3
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
+### Added
+
+- `/cockpit stats`, a wider pane for the weekly limit: this week's use on this machine by model (dollars at API prices, output, fresh input, cache reads, each model's share), **what one point of the week is worth** (the dollars spent here while the weekly percentage rose by a point) against the week before, with a verdict (`stable`, or `-27 %: a point buys less than before`) and how far to trust it, and a 12-week history stacked by model family. Weeks are the account's own, ending at the limit's renewal.
+- The tokens come from the transcripts Claude Code keeps on the machine (`~/.claude/projects`), from every session, the cockpit loaded or not, read where the last read stopped; prices come from Claude Code's own `/cost` ledger in them. Points that rose while nothing was spent here (claude.ai, another machine) are kept out of the point's worth and flagged ⚠. Sessions share one record in the plugin's store, written only on the version they read, so no line counts twice.
+
+### Changed
+
+- The statistics section tells the session apart by model, subagents apart (⑂), with each model's share, dollars, output and fresh input. The tokens tile gives way to **SEMAINE**: the points of the account's week that went by during the session (`+3,2 pts`, `41 → 44,2 %`). The grand token total, swollen by cache reads that cost ten times less, is gone.
+
 ## [0.5.1] - 2026-11-06
 
 ### Changed
@@ -117,7 +128,8 @@ The version you run shows next to the panel's title (`◢◤ C O C K P I T  v0.3
 - The plan as a timeline, from Claude's own tools `mcp__cockpit__plan` and `mcp__cockpit__step`, and from `TodoWrite` and `TaskCreate` lists.
 - Colors taken from the terminal's theme.
 
-[Unreleased]: https://github.com/Happykiller/claude-cockpit/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/Happykiller/claude-cockpit/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Happykiller/claude-cockpit/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Happykiller/claude-cockpit/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Happykiller/claude-cockpit/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Happykiller/claude-cockpit/compare/v0.4.0...v0.4.1

@@ -1,11 +1,13 @@
 import type { ElementTable, RenderChildren } from 'claude-code'
 
-import type { Activity, BgTask, Board, BoardItem, BoardTone, Plan, Step } from '../types'
+import type { Activity, BgTask, Board, BoardItem, BoardTone, Limit, Plan, Step, Weekly } from '../types'
 import type { BoardCounts, Label, Span, Totals } from './model'
 import {
   apportion, bar, boardCounts, fmtClock, fmtDur, fmtEstimate, fmtTokens, fmtWhen, placeLabels, prettyModel, project, sparkline,
   isItemClosed, SPINNER, stepElapsed, timeline, tokenShares, tone, totals, wave, MIN,
 } from './model'
+import { drift, familyOf, fmtPts, fmtUsd, modelLines, pointValue, sessionLines, sessionPoints, usdOf, weekHolding } from './stats'
+import type { PointValue } from './stats'
 import { VERSION } from './version'
 
 export type Els = Pick<ElementTable, 'Box' | 'Text' | 'Button'>
@@ -26,6 +28,8 @@ export type ViewData = {
   tz: number
   cols: number
   rows: number
+  /** Dollars per unit by model, as the sessions' own ledgers priced them. */
+  rates: Record<string, number>
   /** Set while the person resizes the dock: the width aimed at, which `cols` is read against. */
   resize?: { target: number }
 }
@@ -465,21 +469,58 @@ function Tile({ E, label, value, color, sub, aside, width }: { E: Els; label: st
   )
 }
 
-/** The session in three tiles: how long, how much, how many tokens sent and received. */
+/** The session in three tiles (how long, how much, how far it moved the account's week), then its models. */
 function SessionTiles({ E, d, width }: { E: Els; d: ViewData; width: number }) {
-  const { Box, Text } = E
+  const { Box } = E
   const a = d.activity
-  const t = a.tokens
   const w = Math.min(16, Math.floor((width - 2) / 3))
+  const sp = sessionPoints(a.weekAtStart, limit(a, 'seven_day'))
   return (
-    <Box gap={1}>
-      <Tile E={E} label="DURÉE" value={a.startedAt ? fmtDur(d.now - a.startedAt) : '—'} width={w} color={WH} sub={a.startedAt ? `depuis ${fmtClock(a.startedAt, d.tz)}` : undefined} />
-      <Tile E={E} label="COÛT ≈" value={a.costUsd === undefined ? '—' : dollars(a.costUsd)} width={w} color={WARN} sub="au tarif API" />
-      <Tile
-        E={E} label="TOKENS" value={t ? fmtTokens(tokenShares(t).total) : '—'} width={width - 2 * w - 2} color={ACC}
-        aside={t ? `${t.requests} req.` : undefined}
-        sub={t ? <Text><Text color={ACC}>↑</Text><Text color={WH}> {fmtTokens(tokenShares(t).sent)}</Text><Text color={WARN}>  ↓</Text><Text color={WH}> {fmtTokens(t.output)}</Text></Text> : 'aucune requête'}
-      />
+    <Box flexDirection="column">
+      <Box gap={1}>
+        <Tile E={E} label="DURÉE" value={a.startedAt ? fmtDur(d.now - a.startedAt) : '—'} width={w} color={WH} sub={a.startedAt ? `depuis ${fmtClock(a.startedAt, d.tz)}` : undefined} />
+        <Tile E={E} label="COÛT ≈" value={a.costUsd === undefined ? '—' : dollars(a.costUsd)} width={w} color={WARN} sub="au tarif API" />
+        <Tile
+          E={E} label="SEMAINE" aside="compte" width={width - 2 * w - 2} color={ACC}
+          value={sp ? `+${fmtPts(sp.pts)} pt${sp.pts >= 2 ? 's' : ''}` : '—'}
+          sub={!sp ? 'pas encore de lecture' : sp.renewed ? `renouvelée → ${fmtPts(sp.to)} %` : `${fmtPts(sp.from)} → ${fmtPts(sp.to)} %`}
+        />
+      </Box>
+      <SessionModels E={E} d={d} width={width} />
+    </Box>
+  )
+}
+
+/** A model's name as a line shows it: `Opus 5.5`, `Haiku 4.5 ⑂` for a subagent's. */
+const modelName = (model: string, isSub = false) => `${prettyModel(model)}${isSub ? ' ⑂' : ''}`
+
+/** Each family keeps its hue across the panel. */
+function familyColor(model: string) {
+  const f = familyOf(model)
+  return f === 'opus' ? ACC : f === 'sonnet' ? SP : f === 'haiku' ? OK : WARN
+}
+
+/** One line per model the session called, costliest first: its share, its dollars, its fresh tokens. */
+function SessionModels({ E, d, width }: { E: Els; d: ViewData; width: number }) {
+  const { Box, Text } = E
+  const lines = sessionLines(d.activity.models ?? [], d.rates)
+  if (lines.length === 0) return null
+  const nameW = Math.max(...lines.map(l => modelName(l.model, l.isSub).length)) + 1
+  const barW = Math.max(4, Math.min(16, width - nameW - 26))
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {lines.map(l => (
+        <Box justifyContent="space-between">
+          <Text wrap="truncate-end">
+            <Text color={WH}>{modelName(l.model, l.isSub).padEnd(nameW)}</Text>
+            <Bar T={Text} pct={l.share * 100} width={barW} color={familyColor(l.model)} />
+          </Text>
+          <Box flexShrink={0} marginLeft={1}>
+            <Text><Text color={WARN}>{fmtUsd(l.usd).padStart(8)}</Text><Text color={WARN}>  ↓</Text><Text color={WH}>{fmtTokens(l.tally.output).padStart(5)}</Text><Text color={ACC}>  ↑</Text><Text color={WH}>{fmtTokens(l.tally.input + l.tally.cacheWrite).padStart(5)}</Text></Text>
+          </Box>
+        </Box>
+      ))}
+      <Text color={DM} wrap="truncate-end">↓ sortie  ↑ entrée neuve (hors cache relu)  ⑂ sous-agent</Text>
     </Box>
   )
 }
@@ -687,12 +728,13 @@ function StatsLine({ E, d }: { E: Els; d: ViewData }) {
   const a = d.activity
   const t = a.tokens
   const sh = t && tokenShares(t)
+  const sp = sessionPoints(a.weekAtStart, limit(a, 'seven_day'))
   return (
     <Text wrap="truncate-end">
       <Text color={WH}>{a.startedAt ? fmtDur(d.now - a.startedAt) : '—'}</Text>
       <Text color={DM}>  ·  </Text><Text color={WARN}>{a.costUsd === undefined ? '—' : `≈ ${dollars(a.costUsd)}`}</Text>
-      <Text color={DM}>  ·  </Text><Text color={ACC}>{fmtTokens(sh?.total)}</Text><Text color={DM}> tokens</Text>
-      {t && sh && <Text><Text color={DM}> (</Text><Text color={ACC}>↑</Text><Text color={WH}>{fmtTokens(sh.sent)}</Text><Text color={WARN}> ↓</Text><Text color={WH}>{fmtTokens(t.output)}</Text><Text color={DM}>)</Text></Text>}
+      {sp && <Text><Text color={DM}>  ·  </Text><Text color={ACC}>+{fmtPts(sp.pts)} pt{sp.pts >= 2 ? 's' : ''}</Text><Text color={DM}> de semaine</Text></Text>}
+      {!sp && t && sh && <Text><Text color={DM}>  ·  </Text><Text color={ACC}>{fmtTokens(sh.total)}</Text><Text color={DM}> tokens</Text></Text>}
     </Text>
   )
 }
@@ -1073,5 +1115,141 @@ function BandSweep({ T, s, now, n, width }: { T: T; s: Step; now: number; n: num
       <T color={base}>{'━'.repeat(Math.max(0, filled - sweep - 1))}</T>
       <T color={TRACK}>{'━'.repeat(width - filled)}</T>
     </T>
+  )
+}
+
+// ── The statistics pane ─────────────────────────────────────────────────────
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/** `02/12`: a week by the day it began, local time. */
+function fmtDay(ms: number, tz: number) {
+  const d = new Date(ms + tz * 60_000)
+  return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}`
+}
+
+/** A week's dollars as a bar of its families, scaled to the costliest week shown. */
+function StackBar({ T, parts, max, width }: { T: T; parts: { model: string; usd: number }[]; max: number; width: number }) {
+  let used = 0
+  let sum = 0
+  const cells = parts.map(p => {
+    sum += p.usd
+    const upto = max > 0 ? Math.round((sum / max) * width) : 0
+    const n = Math.max(0, upto - used)
+    used += n
+    return { color: familyColor(p.model), n }
+  })
+  return (
+    <T>
+      {cells.filter(c => c.n > 0).map(c => <T color={c.color}>{'█'.repeat(c.n)}</T>)}
+      <T color={EMPTY_TONE}>{EMPTY.repeat(Math.max(0, width - used))}</T>
+    </T>
+  )
+}
+
+function pointText(v: PointValue): string {
+  return v.usdPerPt === undefined ? '—' : fmtUsd(v.usdPerPt)
+}
+
+/** What a point of the week buys, this week against the last, and how far to trust it. */
+function PointWorth({ E, cur, prev }: { E: Els; cur: PointValue; prev: PointValue }) {
+  const { Box, Text } = E
+  const move = drift(cur, prev)
+  const verdict = move === undefined
+    ? <Text color={DM}>pas encore assez de points mesurés pour comparer</Text>
+    : Math.abs(move) < 10
+      ? <Text><Text bold color={OK}>stable</Text><Text color={DM}> ({move > 0 ? '+' : ''}{move} %) : le quota n’a pas bougé de façon visible</Text></Text>
+      : move < 0
+        ? <Text><Text bold color={HOT}>{move} %</Text><Text color={WH}> : un point achète moins qu’avant</Text></Text>
+        : <Text><Text bold color={ACC}>+{move} %</Text><Text color={WH}> : un point achète plus qu’avant</Text></Text>
+  return (
+    <Box flexDirection="column">
+      <Box justifyContent="space-between">
+        <Text><Text bold color={DM}>CETTE SEMAINE  </Text><Text bold color={WH}>1 pt ≈ {pointText(cur)}</Text></Text>
+        <Text color={DM}>{fmtPts(cur.pts)} pts mesurés · {cur.confidence}</Text>
+      </Box>
+      <Box justifyContent="space-between">
+        <Text><Text bold color={DM}>SEMAINE D’AVANT  </Text><Text color={WH}>1 pt ≈ {pointText(prev)}</Text></Text>
+        <Text color={DM}>{fmtPts(prev.pts)} pts mesurés · {prev.confidence}</Text>
+      </Box>
+      <Text wrap="truncate-end">{verdict}</Text>
+      {cur.away > 0 && <Text color={WARN} wrap="truncate-end">⚠ {fmtPts(cur.away)} pt{cur.away >= 2 ? 's' : ''} pris hors de cette machine (claude.ai, autre poste) : laissés hors du calcul</Text>}
+    </Box>
+  )
+}
+
+export function Stats({ E, w, limits, now, tz, cols }: { E: Els; w: Weekly; limits: readonly Limit[]; now: number; tz: number; cols: number }) {
+  const { Box, Text } = E
+  const W = Math.max(40, cols - 2 * PAD_X)
+  const cur = weekHolding(w.weeks, now)
+  const prev = cur ? weekHolding(w.weeks, cur.start - 1) : undefined
+  const seven = limits.find(l => l.kind === 'seven_day')
+  const lines = cur ? modelLines(cur.models, w.rates) : []
+  const nameW = Math.max(10, ...lines.map(l => modelName(l.model).length + 1))
+  const barW = Math.max(6, Math.min(24, W - nameW - 40))
+  const history = [...w.weeks].sort((a, b) => b.start - a.start).slice(0, 12)
+  const maxUsd = Math.max(0, ...history.map(x => usdOf(x.models, w.rates)))
+  const histBar = Math.max(6, W - 36)
+  return (
+    <Box flexDirection="column" paddingX={PAD_X} paddingTop={1}>
+      <Box justifyContent="space-between" marginBottom={1}>
+        <Text bold color={ACC}>◢◤ {spaced('STATISTIQUES')}</Text>
+        <Text color={DM}>{w.isCalendar ? 'semaines calendaires' : 'semaines du compte'}</Text>
+      </Box>
+
+      <Heading E={E} title={cur ? `SEMAINE DU ${fmtDay(cur.start, tz)}` : 'SEMAINE'} width={W} />
+      <Box justifyContent="space-between" marginTop={1}>
+        <Text><Text bold color={WH}>{seven ? `${fmtPts(seven.percentUsed)} %` : '—'}</Text><Text color={DM}> de la limite · </Text><Text bold color={WARN}>{cur ? `≈ ${fmtUsd(usdOf(cur.models, w.rates))}` : '—'}</Text><Text color={DM}> ici au tarif API</Text></Text>
+        {seven?.resetsAt && Date.parse(seven.resetsAt) > now && <Text color={DM}>renouvellement dans <Text color={WH}>{fmtDur(Date.parse(seven.resetsAt) - now)}</Text></Text>}
+      </Box>
+      {lines.length === 0
+        ? <Text color={DM}>{w.scannedAt === undefined ? 'lecture des transcripts au premier échange…' : 'rien de consommé sur cette machine cette semaine'}</Text>
+        : <Box flexDirection="column" marginTop={1}>
+            {lines.map(l => (
+              <Box justifyContent="space-between">
+                <Text wrap="truncate-end"><Text color={WH}>{modelName(l.model).padEnd(nameW)}</Text><Bar T={Text} pct={l.share * 100} width={barW} color={familyColor(l.model)} /><Text color={DM}> {String(Math.round(l.share * 100)).padStart(3)} %</Text></Text>
+                <Box flexShrink={0} marginLeft={1}>
+                  <Text><Text color={WARN}>{fmtUsd(l.usd).padStart(8)}</Text><Text color={WARN}>  ↓</Text><Text color={WH}>{fmtTokens(l.tally.output).padStart(5)}</Text><Text color={ACC}>  ↑</Text><Text color={WH}>{fmtTokens(l.tally.input + l.tally.cacheWrite).padStart(5)}</Text><Text color={DM}>  ⟲</Text><Text color={DM}>{fmtTokens(l.tally.cacheRead).padStart(5)}</Text></Text>
+                </Box>
+              </Box>
+            ))}
+            <Text color={DM} wrap="truncate-end">↓ sortie  ↑ entrée neuve  ⟲ relu du cache (≈ 10× moins cher)</Text>
+          </Box>}
+
+      <Box marginTop={1}><Heading E={E} title="VALEUR D’UN POINT" width={W} /></Box>
+      <Box marginTop={1}>
+        {w.isCalendar
+          ? <Text color={DM}>pas de limite hebdomadaire sur ce compte : rien à mesurer</Text>
+          : <PointWorth E={E} cur={pointValue(cur)} prev={pointValue(prev)} />}
+      </Box>
+
+      <Box marginTop={1}><Heading E={E} title="HISTORIQUE" width={W} /></Box>
+      <Box flexDirection="column" marginTop={1}>
+        {history.length === 0 && <Text color={DM}>aucune semaine lue pour l’instant</Text>}
+        {history.map(wk => {
+          const v = pointValue(wk)
+          const isCur = wk === cur
+          return (
+            <Box justifyContent="space-between">
+              <Text wrap="truncate-end">
+                <Text color={isCur ? WH : DM}>{fmtDay(wk.start, tz)}{isCur ? '›' : ' '} </Text>
+                <StackBar T={Text} parts={modelLines(wk.models, w.rates)} max={maxUsd} width={histBar} />
+              </Text>
+              <Box flexShrink={0} marginLeft={1}>
+                <Text><Text color={WARN}>{fmtUsd(usdOf(wk.models, w.rates)).padStart(7)}</Text><Text color={WH}>{(wk.pct === undefined ? '—' : `${Math.round(wk.pct)} %`).padStart(6)}</Text><Text color={v.confidence === 'trop tôt' ? DM : WH}>{(v.usdPerPt === undefined ? '—' : fmtUsd(v.usdPerPt)).padStart(9)}</Text><Text color={WARN}>{v.away > 0 ? ' ⚠' : '  '}</Text></Text>
+              </Box>
+            </Box>
+          )
+        })}
+        {history.length > 0 && <Text color={DM} wrap="truncate-end">{' '.repeat(Math.max(0, W - 28))}coût ≈  % fin   1 pt ≈</Text>}
+        <Text wrap="truncate-end">
+          <Text color={ACC}>█</Text><Text color={DM}> Opus  </Text><Text color={SP}>█</Text><Text color={DM}> Sonnet  </Text><Text color={OK}>█</Text><Text color={DM}> Haiku  </Text><Text color={WARN}>█</Text><Text color={DM}> autre</Text>
+        </Text>
+      </Box>
+
+      <Box marginTop={1}>
+        <Text color={DM} wrap="wrap">Tokens lus dans les transcripts de cette machine, coût au tarif API. Le % de la limite compte aussi claude.ai et les autres postes ; la valeur d’un point ne retient que les points montés pendant une dépense ici.</Text>
+      </Box>
+    </Box>
   )
 }
